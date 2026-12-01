@@ -1210,6 +1210,7 @@ function _micToastKeyForRecognitionError(error){
   let recognition=null;
   let mediaRecorder=null;
   let mediaStream=null;
+  const _micAudioSessionReleases=new WeakMap();
   let audioChunks=[];
   let _finalText='';
   let _prefix='';
@@ -1408,6 +1409,9 @@ function _micToastKeyForRecognitionError(error){
     if(stream){
       stream.getTracks().forEach(track=>track.stop());
       if(mediaStream===stream) mediaStream=null;
+      const release=_micAudioSessionReleases.get(stream);
+      _micAudioSessionReleases.delete(stream);
+      if(release) release();
     }
   }
 
@@ -1508,6 +1512,18 @@ function _micToastKeyForRecognitionError(error){
   function _ensureSpeechRecognition(){
     if(!SpeechRecognition) return null;
     const sr=recognition||new SpeechRecognition();
+    // Errors can precede onend while the browser still owns the microphone.
+    // Keep the lease until onend, including continuity restarts.
+    let releaseAudioSession=null;
+    sr._beginAudioSession=()=>{
+      if(!releaseAudioSession&&window._beginMicAudioSession){
+        releaseAudioSession=window._beginMicAudioSession();
+      }
+    };
+    sr._endAudioSession=()=>{
+      if(releaseAudioSession) releaseAudioSession();
+      releaseAudioSession=null;
+    };
     // Desktop dictation stays one-shot (single utterance); mobile / opt-in
     // devices run continuous so a natural pause doesn't end the session (#5294).
     sr.continuous=_micDictationContinuous();
@@ -1562,6 +1578,7 @@ function _micToastKeyForRecognitionError(error){
           showToast(t('mic_error')+String((err&&err.message)||'restart'));
         }
       }
+      sr._endAudioSession();
       _speechStopRequested=false;
       _isRecording=false;
       _micRestartCount=0;
@@ -1695,7 +1712,13 @@ function _micToastKeyForRecognitionError(error){
       // effect for this session (desktop stays one-shot, mobile stays continuous).
       recognition.continuous=_micDictationContinuous();
       recognition.lang=(typeof _locale!=='undefined'&&_locale._speech)||'en-US';
-      recognition.start();
+      recognition._beginAudioSession?.();
+      try{ recognition.start(); }catch(err){
+        recognition._endAudioSession?.();
+        _isRecording=false;
+        showToast(t('mic_error')+String((err&&err.message)||'start'));
+        return;
+      }
       void _acquireMicWakeLock();
       _setRecording(true);
       return;
@@ -1705,8 +1728,11 @@ function _micToastKeyForRecognitionError(error){
       showToast(t('mic_network'));
       return;
     }
+    const releaseAudioSession=window._beginMicAudioSession?.();
+    let captureStream=null;
     try{
-      const captureStream=await navigator.mediaDevices.getUserMedia({audio:true});
+      captureStream=await navigator.mediaDevices.getUserMedia({audio:true});
+      if(releaseAudioSession) _micAudioSessionReleases.set(captureStream,releaseAudioSession);
       if(startSeq!==_micStartSeq||!_micButtonAvailable()||(holdRequired&&!_micHoldActive)){
         _isRecording=false;
         _stopTracks(captureStream);
@@ -1764,6 +1790,8 @@ function _micToastKeyForRecognitionError(error){
       window._micPendingSend=false;
       _stopTracks();
       showToast(t(_micToastKeyForRecognitionError('not-allowed')||'mic_denied'));
+    }finally{
+      if(!captureStream&&releaseAudioSession) releaseAudioSession();
     }
   }
 
@@ -2230,6 +2258,11 @@ window.renderTranscript=function(container, messages, opts){
     _setState('listening');
 
     _recognition=new SpeechRecognition();
+    const listeningRecognition=_recognition;
+    // A recognition error and onend may both queue recovery. Only the still
+    // current listening run may restart; send/deactivate/TTS retire that intent.
+    const canRestart=()=>_voiceModeActive&&_voiceModeState==='listening'
+      &&_recognition===listeningRecognition;
     _recognition.continuous=localStorage.getItem('hermes-voice-continuous')==='true';
     _recognition.interimResults=true;
     _recognition.lang=(typeof _locale!=='undefined'&&_locale._speech)||'en-US';
@@ -2259,14 +2292,16 @@ window.renderTranscript=function(container, messages, opts){
       }
     };
 
+    const releaseAudioSession=window._beginMicAudioSession?.();
     _recognition.onend=()=>{
+      if(releaseAudioSession) releaseAudioSession();
       clearTimeout(_silenceTimer);
       // If we have text and haven't sent yet, send it
-      if(_finalText&&_voiceModeActive&&_voiceModeState==='listening'){
+      if(_finalText&&canRestart()){
         _voiceModeSend();
-      } else if(_voiceModeActive&&_voiceModeState==='listening'){
+      } else if(canRestart()){
         // No speech detected — restart listening
-        setTimeout(()=>{ if(_voiceModeActive) _startListening(); },500);
+        setTimeout(()=>{ if(canRestart()) _startListening(); },500);
       }
     };
 
@@ -2274,8 +2309,8 @@ window.renderTranscript=function(container, messages, opts){
       clearTimeout(_silenceTimer);
       if(event.error==='no-speech'||event.error==='aborted'){
         // Restart if still active
-        if(_voiceModeActive){
-          setTimeout(()=>{ if(_voiceModeActive) _startListening(); },800);
+        if(canRestart()){
+          setTimeout(()=>{ if(canRestart()) _startListening(); },800);
         }
         return;
       }
@@ -2286,14 +2321,15 @@ window.renderTranscript=function(container, messages, opts){
         return;
       }
       // Other errors — try to restart
-      if(_voiceModeActive){
-        setTimeout(()=>{ if(_voiceModeActive) _startListening(); },1500);
+      if(canRestart()){
+        setTimeout(()=>{ if(canRestart()) _startListening(); },1500);
       }
     };
 
     try{ _recognition.start(); }catch(e){
+      if(releaseAudioSession) releaseAudioSession();
       // Already started or other error — retry shortly
-      setTimeout(()=>{ if(_voiceModeActive) _startListening(); },1000);
+      setTimeout(()=>{ if(canRestart()) _startListening(); },1000);
     }
   }
 
