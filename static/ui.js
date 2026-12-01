@@ -12744,6 +12744,24 @@ function _splitForTTS(text, maxChars){
 
 let _ttsSpeaking=false;
 let _ttsGeneration=0;
+// Audio session purpose is best-effort (Safari); it does not select an output
+// device. Capture leases include pending permission and survive stop requests
+// until tracks / SpeechRecognition actually finish. TTS must not override them.
+const _micAudioSessionOwners=new Set();
+function _setAudioSessionType(type){
+  try{ if(navigator.audioSession) navigator.audioSession.type=type; }catch(_){}
+}
+function _prepareTtsAudioSession(){
+  if(!_micAudioSessionOwners.size) _setAudioSessionType('playback');
+}
+window._beginMicAudioSession=function(){
+  const owner={};
+  _micAudioSessionOwners.add(owner);
+  _setAudioSessionType('play-and-record');
+  return function(){
+    if(_micAudioSessionOwners.delete(owner)) _prepareTtsAudioSession();
+  };
+};
 // Every playback claims a generation token before it produces audio. Any
 // replacement — and stopTTS() — invalidates all prior tokens, and every
 // asynchronous callback must verify ownership before mutating shared state.
@@ -12753,6 +12771,7 @@ let _ttsGeneration=0;
 // the AbortController below stops the browser downloading and decoding the
 // abandoned response. The server still finishes that provider call.
 function _beginTtsPlayback(){
+  _prepareTtsAudioSession();
   _ttsSpeaking=true;
   // Bump BEFORE aborting: the abort handlers are microtasks, but the token must
   // already be dead when they run so none of them can claim the new playback.
@@ -12905,6 +12924,7 @@ function _buildBrowserUtterance(text, btn, gen){
       next.voice=utter.voice; next.rate=utter.rate; next.pitch=utter.pitch;
       next.onend=utter.onend; next.onerror=utter.onerror;
       _ttsCurrentUtterance=next;
+      _prepareTtsAudioSession();
       speechSynthesis.speak(next);
     } else {
       _ttsSpeaking=false; _ttsCurrentUtterance=null;
@@ -13001,6 +13021,7 @@ function _playEdgeTtsChunked(text, btn){
         _ttsSpeaking=false;
         if(btn) btn.dataset.speaking='0';
       };
+      _prepareTtsAudioSession();
       audio.play().catch(function(e){
         URL.revokeObjectURL(url);
         if(_playingEdgeAudio===audio) _playingEdgeAudio=null;
@@ -13082,6 +13103,7 @@ function speakMessage(btn){
 
   const utter=_buildBrowserUtterance(_ttsChunkQueue[0], btn, gen);
   _ttsCurrentUtterance=utter;
+  _prepareTtsAudioSession();
   speechSynthesis.speak(utter);
 }
 
@@ -13259,6 +13281,7 @@ function _playOpenaiTts(text, btn){
 // ── Shared AudioContext for TTS playback (no blob URLs needed) ──
 let _ttsAudioCtx=null;
 function _getTtsAudioCtx(){
+  _prepareTtsAudioSession();
   if(!_ttsAudioCtx){
     const C=window.AudioContext||window.webkitAudioContext;
     if(!C) return null;
@@ -13449,6 +13472,7 @@ function autoReadLastAssistant(){
   const gen=_beginTtsPlayback();
   const utter=_buildBrowserUtterance(_ttsChunkQueue[0], null, gen);
   _ttsCurrentUtterance=utter;
+  _prepareTtsAudioSession();
   speechSynthesis.speak(utter);
 }
 
