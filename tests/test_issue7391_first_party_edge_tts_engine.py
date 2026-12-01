@@ -154,6 +154,9 @@ def test_play_edge_tts_chunked_sends_explicit_engine_when_server_still_elevenlab
             # Scheduler / generation-token helpers introduced by this PR. The
             # driver extracts function definitions only, so these must be listed
             # explicitly or the harness hits ReferenceError.
+            "const _micAudioSessionOwners = new Set();",
+            extract_function(UI_JS, "_setAudioSessionType"),
+            extract_function(UI_JS, "_prepareTtsAudioSession"),
             extract_function(UI_JS, "_beginTtsPlayback"),
             extract_function(UI_JS, "_ownsTtsPlayback"),
             extract_function(UI_JS, "_acquireTtsRequestSlot"),
