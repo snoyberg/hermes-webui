@@ -6,6 +6,28 @@ If your symptom isn't listed and the diagnostics don't narrow it down, file a bu
 
 ---
 
+## Quiet playback after recording on iPhone Safari / Home Screen
+
+If read-aloud switches to quiet earpiece-like audio after microphone use, compare
+playback before and after recording in the same tab or installed PWA. Reloading
+may restore the route, but does not identify whether capture or browser session
+state caused it. Check connected headphones and the device's media volume too.
+
+Where `navigator.audioSession` is supported, WebUI requests `play-and-record`
+while capture is pending or active, and `playback` after microphone tracks stop
+(or SpeechRecognition ends) and before TTS. A stop request alone does not release
+capture ownership; late permission responses and older recordings cannot switch
+a newer recording into playback mode. Unsupported or rejecting implementations
+continue with the browser's ordinary audio behavior. This declares audio purpose,
+not an output-device choice: WebUI does not force a speaker or override headphones.
+See [AudioSession.type](https://developer.mozilla.org/en-US/docs/Web/API/AudioSession/type).
+
+Device acceptance requires repeated record → stop → read-aloud cycles on the
+actual iPhone Safari PWA, including canceled recording and connected/disconnected
+headphones. Check both raw audio and transcription when used. Desktop lifecycle
+regressions cannot establish which physical output iOS selects. Record iOS/browser
+version, PWA versus tab, selected TTS engine and whether a reload changes it.
+
 ## Requests succeed but access records disappear during agent work
 
 The server emits `[webui]` JSON access records to its original process stdout,
