@@ -175,7 +175,8 @@ const window = {
   _hermesTtsSynth: () => Promise.resolve(new ArrayBuffer(8)),
 };
 
-eval(['_splitForTTS', '_stripForTTS', '_beginTtsPlayback', '_ownsTtsPlayback',
+const _micAudioSessionOwners = new Set();
+eval(['_setAudioSessionType', '_prepareTtsAudioSession', '_splitForTTS', '_stripForTTS', '_beginTtsPlayback', '_ownsTtsPlayback',
   '_noteTtsRequestSent', '_ttsRequestWaitMs', '_acquireTtsRequestSlot', '_sendTtsRequest',
   '_stopActivePlaybackAudio', '_getTtsAudioCtx', '_playAudioBuf', '_playOpenaiTts',
   '_playElevenLabsTts', 'speakMessage', 'stopTTS']
