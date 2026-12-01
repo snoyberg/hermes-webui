@@ -10,6 +10,7 @@ const production = [
   between('  function _acquireMicWakeLock()', '  window._stopMic='),
   between('  async function _startMicCapture(', '  btn.addEventListener(\'pointerdown\''),
 ].join('\n');
+const _micAudioSessionReleases = new WeakMap();
 const listeners = {};
 const window = { _micActive: false, _micPendingSend: false };
 const document = { visibilityState: 'visible', addEventListener: (k, fn) => { listeners[k] = fn; } };
