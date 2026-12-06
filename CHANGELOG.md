@@ -27,6 +27,8 @@
 
 ### Security
 
+- **Opening `/login` while already signed in takes you to the app, and Sign Out still sticks (#9509).** A signed-in client that opens `/login` (for example, an installed web app relaunched at its last URL) is now redirected to the app's root instead of a login form it can't use. That includes a session from a trusted proxy header. Sign Out sets a short-lived signed marker. For 10 minutes, or until you sign in again, the login page then shows the form, and no trusted proxy header can sign you straight back in. A missing, forged or expired marker changes nothing and never grants access.
+
 - **A malformed passkey response is refused with 400/401, never a server error.** Registering or signing in with a
   crafted passkey response, for example one whose declared credential ID is longer than the real one, could make the
   CBOR reader raise an unexpected error and answer `500 Internal server error`. Every malformed registration or login
@@ -34,6 +36,21 @@
   exactly as before. Thanks @ybai08. (#8138, fixes #8126)
 
 ### Fixed
+
+- **The startup malloc arena cap now handles malformed operator settings safely and says so (#9382, follow-ups to #9359 from #9052).** This refines the #9359 rule.
+  - Any non-blank arena setting in the launch environment is the operator's and wins whatever its value: a `MALLOC_ARENA_MAX` variable, or a `glibc.malloc.arena_max` item in `GLIBC_TUNABLES`. WebUI applies nothing on top of it.
+  - When that value isn't a plain positive integer (for example `0`, `-1`, `abc`, `010`), or the `GLIBC_TUNABLES` string is malformed, glibc may have set no cap. WebUI now logs one warning per such setting instead of staying silent.
+  - A `MALLOC_ARENA_MAX=…` item written inside `GLIBC_TUNABLES` is ignored by glibc. It now gets a warning and is otherwise treated as absent, so WebUI's usual choice applies: its default cap of 2, unless `HERMES_WEBUI_MALLOC_ARENA_MAX` or a real arena setting says otherwise.
+  - Warnings reach the WebUI log even though WebUI configures no logging handlers.
+  - A wheel or non-editable `pip install` no longer fails at startup with `ModuleNotFoundError: managed_agent_startup`: the module is now packaged. CI also syntax-checks it and `startup_memory_limits.py`.
+
+- **`/reload-mcp` works again on Agent builds that moved the MCP shutdown function to `tools.mcp.runtime` (#9537, fixes #9536).** Those builds (hermes-agent `1810da757aaa` onward, including the current canary) answered "MCP runtime unavailable" (500) before doing anything. WebUI now looks there too, after the places older Agents use, so v0.23.5, v0.23.6 and the installed Agent resolve exactly as before. Agent `main`'s newer MCP runtime store still isn't supported: there the command fails earlier, as it does without this change (#9538).
+
+- **A message sent in one chat while another chat's reply is still starting now goes to the chat it was typed in (#9526, fixes #9498).**
+  - **What broke:** `send()` held one re-entry lock for every chat until `POST /api/chat/start` settled. If you switched to chat B while chat A's start was pending and sent, B's text was queued into A, B's composer was cleared, and the text later ran in A. Nothing was posted to B.
+  - **The fix:** admission is now per chat. A lock bound to another chat's pending start is set aside, and the send for the chat on screen takes its normal path. Each send releases only its own lock, and the four places that read the lock (live-stream attach, idle reconcile, the in-flight purge and the optimistic-row keep) now ask about their own chat.
+  - **Slash commands:** a slash command whose metadata lookup outlasts a switch to another chat now stops without posting, so it can't bind to that chat or release its pending lock. A slash send begun with no chat open that finishes on a chat with a pending start is queued into that chat as typed (so `/moa` stays `/moa`) and with its continuation token, as before, and that chat's own draft is kept.
+  - **Unchanged:** a second send in the same chat is still queued, and a send that is still creating its chat still holds every other chat back.
 
 - **`/reload-mcp` and MCP server status work again on Agents that keep their MCP state in one store (#9554, fixes #9538).**
   - **What broke:** newer Hermes Agent builds (main and canary after v0.23.6) moved the MCP connection ledger off module globals onto a typed `MCPRuntimeStore`, and moved discovery and status into `tools.mcp.manager`. On those Agents, `/reload-mcp` failed with "MCP runtime unavailable" and left connections as they were, and MCP status showed connected servers as configured with 0 tools.
