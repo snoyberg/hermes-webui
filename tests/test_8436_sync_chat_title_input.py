@@ -76,6 +76,27 @@ def _reply(kwargs):
     }
 
 
+def test_sync_chat_includes_quiet_progress_and_attention_guidance(monkeypatch, tmp_path):
+    from api.streaming import _WEBUI_PROGRESS_PROMPT
+
+    captured = {}
+
+    class Agent:
+        def __init__(self, **_kwargs):
+            pass
+
+        def run_conversation(self, **kwargs):
+            captured.update(kwargs)
+            return _reply(kwargs)
+
+    handler = _drive_sync_chat(monkeypatch, tmp_path, Agent)
+    assert handler.status == 200
+    prompt = captured["system_message"]
+    assert _WEBUI_PROGRESS_PROMPT in prompt
+    assert "Work quietly by default" in prompt
+    assert "decision, approval, or action to unblock work" in prompt
+
+
 def test_sync_chat_passes_the_submitted_prompt_as_the_title_input(monkeypatch, tmp_path):
     captured = {}
 
