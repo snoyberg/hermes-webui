@@ -17606,6 +17606,7 @@ def _render_index_shell_base() -> str:
         index_path.read_text(encoding="utf-8")
         .replace("__WEBUI_VERSION__", version_token)
         .replace("__MAX_UPLOAD_BYTES__", str(MAX_UPLOAD_BYTES))
+        .replace("__WORKBENCH__", "on" if os.getenv("HERMES_WORKBENCH_SESSION") else "off")
     )
     with _INDEX_SHELL_CACHE_LOCK:
         _INDEX_SHELL_CACHE["base"] = (sig, base)
@@ -19036,6 +19037,17 @@ def handle_get(handler, parsed) -> bool:
         query = parse_qs(parsed.query)
         _handle_session_compress_status(handler, query.get("session_id", [""])[0])
         return True
+
+    if parsed.path == "/api/workbench":
+        from api.auth import existing_session_info, is_auth_enabled
+        from api.workbench import read_panel
+
+        headers = {"Cache-Control": "private, no-store"}
+        if not is_auth_enabled() or not existing_session_info(handler):
+            return j(handler, {}, 403, extra_headers=headers)
+        ids = parse_qs(parsed.query, keep_blank_values=True).get("session_id", [])
+        panel = read_panel(STATE_DIR, ids[0], _get_active_profile_name()) if len(ids) == 1 else None
+        return j(handler, {"panel": panel}, extra_headers=headers)
 
     if parsed.path == "/api/session":
         return _handle_session_get(handler, parsed)
