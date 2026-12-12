@@ -420,32 +420,15 @@ class TestRuntimeRouteInjection(unittest.TestCase):
         init_kwargs = captured["init_kwargs"]
         self.assertIsNotNone(init_kwargs["interim_assistant_callback"])
         self.assertTrue(callable(init_kwargs["interim_assistant_callback"]))
-        self.assertIn("WebUI progress guidance", captured["agent"].ephemeral_system_prompt)
-        self.assertIn("Match the normal Hermes messaging style", captured["agent"].ephemeral_system_prompt)
-        self.assertIn(
-            "do not let long tool-running WebUI turns appear silent",
-            captured["agent"].ephemeral_system_prompt,
-        )
-        self.assertIn(
-            "emit brief user-visible progress updates as normal assistant content",
-            captured["agent"].ephemeral_system_prompt,
-        )
-        self.assertIn(
-            "Before the first tool batch in a long task",
-            captured["agent"].ephemeral_system_prompt,
-        )
-        self.assertIn(
-            "Do not run many independent tool batches back-to-back without visible assistant text between them",
-            captured["agent"].ephemeral_system_prompt,
-        )
-        self.assertIn(
-            "Do not keep progress only in reasoning, thinking, or tool-result channels",
-            captured["agent"].ephemeral_system_prompt,
-        )
-        self.assertNotIn(
-            "you may provide brief user-visible progress updates",
-            captured["agent"].ephemeral_system_prompt,
-        )
+        prompt = captured["agent"].ephemeral_system_prompt
+        self.assertIn("Work quietly by default", prompt)
+        self.assertIn("progress updates or a checklist", prompt)
+        self.assertIn("decision, approval, or action to unblock work", prompt)
+        self.assertIn("critical errors", prompt)
+        self.assertIn("genuinely meaningful result", prompt)
+        self.assertIn("worker completion", prompt)
+        self.assertNotIn("Before the first tool batch", prompt)
+        self.assertNotIn("After each meaningful batch", prompt)
 
         interim_events = []
         while not fake_queue.empty():
