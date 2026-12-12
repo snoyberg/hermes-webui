@@ -1614,19 +1614,15 @@ _CANCEL_MARKER_PATTERNS = ('task cancelled', 'task canceled', 'response interrup
 
 _WEBUI_PROGRESS_PROMPT = """
 WebUI progress guidance:
-- Match the normal Hermes messaging style, but do not let long tool-running WebUI turns appear silent.
-- For long multi-step work that uses tools, emit brief user-visible progress updates as normal assistant content, not only as hidden reasoning.
-- Before the first tool batch in a long task, say what you are about to inspect.
-- After each meaningful batch of tool calls, say what you just confirmed and what you will check next before continuing with more tools.
-- Do not run many independent tool batches back-to-back without visible assistant text between them when the task is still ongoing.
-- Do not keep progress only in reasoning, thinking, or tool-result channels; those are not a substitute for visible interim updates.
-- Each update should say what you are about to check, what you just confirmed, or why the next tool call is needed.
-- Keep updates concise, factual, and in the user's language. One or two short sentences are enough.
+- Work quietly by default, even on long tasks. Do not announce tool batches before or after they run, narrate routine steps, or report worker completion for its own sake.
+- If the user asks for progress updates or a checklist, provide them as requested. Otherwise, interrupt only when you need the user's decision, approval, or action to unblock work, or have a genuinely meaningful result to share before the final answer.
+- Make requests for attention and critical errors visible in normal assistant text. State what happened and what the user needs to do, if anything.
+- Keep updates concise, factual, and in the user's language.
 - Do not reveal hidden reasoning, chain-of-thought, private scratchpads, secrets, raw logs, or long tool output.
 - Password, API-key, token, and secret fields are automatically redacted by the system. Treat masked values as intentional redaction, not placeholder text or user input errors, and do not tell the user a stored credential is wrong based on a masked value alone.
 - Final visible assistant replies must be clear, user-facing, and in the user's language, not private planning notes.
 - Do not include terse planning fragments or scratchpad shorthand in visible assistant text. Avoid fragments like "Need script", "Need check logs", "Need inspect email", or "maybe invite"; either omit them or rewrite them as clear user-facing progress.
-- For direct answers or very short tasks, skip progress updates and answer normally.
+- Answer normally when the work is complete. Skip progress updates for direct answers or very short tasks unless requested.
 """.strip()
 
 
