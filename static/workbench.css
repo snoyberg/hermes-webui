@@ -1,0 +1,24 @@
+#mainChat.wbAdjacent { position:relative; padding-inline-end:310px; }
+#wbPanel {
+  box-sizing:border-box; margin:0; padding:20px; border:none; border-inline-start:1px solid #dce2da;
+  position:absolute; inset:0 0 0 auto; width:310px; height:100%; max-height:none;
+  color:#202622; background:#fcfcfa; font:15px/1.48 system-ui,sans-serif;
+  overflow:auto; overflow-wrap:anywhere; overscroll-behavior:contain;
+}
+#wbPanel header { display:flex; align-items:center; justify-content:space-between; font-size:20px; font-weight:650; }
+#wbPanel button, #wbToggle {
+  background:#e7efe7; color:#264d3d; border:0; border-radius:8px; padding:9px 13px;
+  font:600 14px system-ui,sans-serif; cursor:pointer;
+}
+#wbToggle { align-self:center; margin:5px; }
+#wbPanel section { margin:20px 0; padding-block-start:16px; border-top:1px solid #dce2da; }
+#wbPanel section.wbAttention { padding:14px; background:#e7efe7; border:none; border-radius:12px; }
+#wbPanel h3 { font-size:15px; margin:0 0 6px; color:#264d3d; }
+#wbPanel p { margin:6px 0 0; }
+#wbPanel p + p { padding-block-start:8px; border-top:1px solid #264d3d24; }
+#wbPanel small { font-size:13px; color:#525e56; }
+#wbPanel::backdrop { background:#11201969; }
+@media(max-width:1050px) {
+  #wbPanel { position:fixed; width:min(92vw,380px); padding-top:max(20px,env(safe-area-inset-top)); }
+  #wbPanel button, #wbToggle { min-height:44px; }
+}
