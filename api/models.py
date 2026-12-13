@@ -2285,8 +2285,11 @@ class Session:
         # authority; sidebar/topbar labels consume the visible count. Both are
         # derived from the same in-memory array inside this same atomic write,
         # so they can never disagree about a shrink.
+        from api import rockynext_owner
+        projection = rockynext_owner.watching(meta['session_id'], meta['profile'])
+        counted = projection.observe(guarded_messages) if projection else guarded_messages
         meta['visible_message_count'] = sum(
-            1 for m in (guarded_messages or [])
+            1 for m in counted
             if not is_hidden_transcript_row(m)
         )
         # _mc_v marks this file as written by the current writer contract,
@@ -2536,13 +2539,19 @@ class Session:
                 f.write(payload)
                 f.flush()
                 os.fsync(f.fileno())
+
+            def replace_sidecar():
+                _replace_session_sidecar(tmp, self.path, self.session_id)
+                if projection:
+                    rockynext_owner.committed(meta['session_id'], meta['profile'], projection)
+
             if skip_index:
                 # Callers that explicitly skip the sidebar projection do not
                 # take _INDEX_WRITE_LOCK; the per-session persistence lock
                 # held by save() still orders them against every other save
                 # of this session (#7881). The replace still bumps the
                 # #8267 sidecar write generation.
-                _replace_session_sidecar(tmp, self.path, self.session_id)
+                replace_sidecar()
             else:
                 # Publish the sidecar and its sidebar projection as one ordered
                 # operation. _write_session_index() uses this same RLock, so the
@@ -2551,7 +2560,7 @@ class Session:
                 # can publish both files, and then the older save can regress
                 # only the index with its frozen projection.
                 with _INDEX_WRITE_LOCK:
-                    _replace_session_sidecar(tmp, self.path, self.session_id)
+                    replace_sidecar()
                     # Build the sidebar entry from the same guarded transcript
                     # snapshot as the JSON payload. A shallow copy avoids
                     # rebinding/mutating the live Session while keeping message
