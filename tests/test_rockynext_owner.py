@@ -1,4 +1,9 @@
 import hashlib
+import json
+import os
+import socket
+import threading
+import uuid
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -59,6 +64,123 @@ def serve(name, owner):
     ).items():
         monkeypatch.setenv(PREFIX + key, str(value))
     return session.session_id, calls, path
+
+
+def test_committed_change_wait(owner, monkeypatch):
+    from api import models, rockynext_owner, routes
+
+    source = os.getenv("TEST_ROCKYNEXT_BRIDGE", "")
+    if not source:
+        pytest.skip("provide a trusted event-capable bridge.py for socket integration")
+    sid, _, path = owner
+    path.write_bytes(Path(source).read_bytes())
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    name = uuid.uuid4().hex
+    monkeypatch.setenv(PREFIX + "NAME", name)
+    monkeypatch.setenv(PREFIX + "SHA256", digest)
+    module = rockynext_owner._bridge(path, digest)
+    client = module.Bridge(name)
+    # The test network guard interprets Unix addresses as host/port pairs.
+    connect = socket.socket.connect
+    local = module.address(name)
+
+    def connect_fixture(sock, address):
+        if sock.family == socket.AF_UNIX and address in (local, local + ".changes"):
+            return socket.SocketType.connect(sock, address)
+        return connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect_fixture)
+    entered = threading.Event()
+    wait = module.Changes.wait
+
+    def observe_wait(changes, after):
+        if after:
+            entered.set()
+        return wait(changes, after)
+
+    # Observe the server-side wait, not just submission to the client pool.
+    load_bridge = rockynext_owner._bridge
+
+    def instrument(path, digest):
+        server_module = load_bridge(path, digest)
+        server_module.Changes.wait = observe_wait
+        return server_module
+
+    monkeypatch.setattr(rockynext_owner, "_bridge", instrument)
+    session = routes.get_session(sid)
+    session.messages[0]["timestamp"] = 1
+    session.save()
+    with rockynext_owner.serving(), ThreadPoolExecutor(1) as pool:
+        cursor = client.wait("")
+        waiting = pool.submit(client.wait, cursor)
+        assert entered.wait(2)
+        session.title = "renamed"
+        session.save()
+        other = models.Session(profile="example", workspace=str(Path.home()), model="fixture")
+        other.messages = [{"role": "user", "content": "other", "timestamp": 2}]
+        other.save()
+        session.messages.append(dict(role="tool", content="hidden", timestamp=2))
+        session.save(skip_index=True)
+        assert client.wait("") == cursor
+        session.messages.append(dict(role="assistant", content="reply"))
+        from api.streaming import _stamp_missing_message_timestamps
+
+        _stamp_missing_message_timestamps(session.messages)
+        with monkeypatch.context() as fault:
+            def refuse(*args):
+                raise OSError("replace failed")
+
+            fault.setattr(models, "_replace_session_sidecar", refuse)
+            with pytest.raises(OSError):
+                session.save()
+        assert client.wait("") == cursor
+        session.save()
+        updated = waiting.result(timeout=3)
+        assert updated != cursor
+        assert client.messages()[-1]["text"] == "reply"
+        session.messages[0]["content"] = "edited"
+        session.save(skip_index=True, touch_updated_at=False)
+        assert client.wait("") != updated
+        assert client.messages()[0]["text"] == "edited"
+    with pytest.raises(OSError):
+        client.wait("")
+
+
+def test_notification_failure_and_teardown(owner, monkeypatch):
+    from api import rockynext_owner, routes
+
+    sid, _, path = owner
+    with path.open("a") as f:
+        f.write("""
+class Changes:
+    calls = 0
+    def changed(self):
+        self.calls += 1
+        raise RuntimeError
+
+def serve(name, owner, *, changes):
+    owner.changes = changes
+    return owner
+""")
+    monkeypatch.setenv(PREFIX + "SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+    session = routes.get_session(sid)
+    with rockynext_owner.serving() as bridge:
+        assert bridge is not None
+        session.messages.extend([
+            dict(role="user", content="[System task]", timestamp=1),
+            dict(role="assistant", content="internal", timestamp=2),
+        ])
+        session.save()
+        assert bridge.changes.calls == 0
+        session.messages.append(dict(role="user", content="visible", timestamp=3))
+        session.save()
+        assert json.loads(session.path.read_bytes())["messages"][-1]["content"] == "visible"
+        assert bridge.changes.calls == 1
+        session.save()
+        assert bridge.changes.calls == 1
+    session.messages[-1]["content"] = "after"
+    session.save()
+    assert bridge.changes.calls == 1
 
 
 def test_dispatch(owner):
