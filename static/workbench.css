@@ -22,3 +22,25 @@
   #wbPanel { position:fixed; width:min(92vw,380px); padding-top:max(20px,env(safe-area-inset-top)); }
   #wbPanel button, #wbToggle { min-height:44px; }
 }
+#topicNav:not([hidden]) { display:flex; justify-content:center; gap:4px; padding:4px; }
+#messages.topicCovered { display:none !important; }
+#topicView { flex:1; min-height:0; overflow:auto; padding:12px max(14px, (100% - 740px)/2) 28px;
+  color:var(--text); line-height:1.5; overflow-wrap:anywhere; }
+#topicNav button, #topicView button, #topicView select, .topicLabel button {
+  background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:10px;
+  padding:8px 12px; cursor:pointer; font:inherit; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+#topicNav button[aria-pressed=true], #topicView button:hover, .topicLabel button:hover {
+  background:color-mix(in srgb, var(--accent) 15%, var(--bg)); border-color:var(--accent); }
+#topicView select { margin:0 4px 10px 0; }
+#topicView details { padding-inline-start:min(2vw,14px); }
+#topicView summary { font-weight:600; padding:10px 0; cursor:pointer; }
+#topicView .topicRow { display:grid; width:100%; text-align:start; margin-bottom:10px; }
+#topicView h2, #topicView h3, #topicView p { margin:6px 0 12px; white-space:pre-wrap; }
+#topicView h3, #topicView article { margin-top:16px; border-top:1px solid var(--border); padding-top:12px; }
+#topicView a { display:block; color:var(--accent); }
+.topicLabel { display:flex; gap:4px; flex-wrap:wrap; margin:4px 0; }
+.topicLabel button { padding:3px 8px; font-size:12px; }
+@media(max-width:640px) {
+  #topicNav button, #topicView button, #topicView select { min-height:44px; }
+  .topicLabel button { min-height:32px; }
+}
