@@ -64,9 +64,9 @@ def target(root, sid, profile, *, metadata_only=False):
     return [sid, profile, session["created_at"]]
 
 
-def location(root):
+def location(root, *, topics=False):
     private_directory(root)
-    path = root / "workbench.json"
+    path = root / ("topics.json" if topics else "workbench.json")
     try:
         info = path.lstat()
     except FileNotFoundError:
