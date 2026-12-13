@@ -727,7 +727,9 @@ def main() -> None:
     print(f'  Stop drain budget: {shutdown_drain.budget_seconds:g}s (HERMES_WEBUI_SHUTDOWN_DRAIN_SECONDS)', flush=True)
 
     try:
-        httpd.serve_forever()
+        from api.rockynext_owner import serving
+        with serving():
+            httpd.serve_forever()
     finally:
         httpd.server_close()
         from api.web_push import stop as stop_web_push
