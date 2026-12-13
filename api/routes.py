@@ -19038,20 +19038,36 @@ def handle_get(handler, parsed) -> bool:
         _handle_session_compress_status(handler, query.get("session_id", [""])[0])
         return True
 
-    if parsed.path == "/api/workbench":
+    if parsed.path in ("/api/workbench", "/api/workbench/items"):
         from api.auth import existing_session_info, is_auth_enabled
+        from api import items_explorer, topics
         from api.workbench import read_panel
 
         headers = {"Cache-Control": "private, no-store"}
         if not is_auth_enabled() or not existing_session_info(handler):
             return j(handler, {}, 403, extra_headers=headers)
-        ids = parse_qs(parsed.query, keep_blank_values=True).get("session_id", [])
-        from api import topics
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        ids = query.get("session_id", [])
         profile = _get_active_profile_name()
         sid = ids[0] if len(ids) == 1 else None
+        if parsed.path == "/api/workbench/items":
+            try:
+                item_id = None
+                if not sid or query.keys() - {"session_id", "item_id"}:
+                    raise ValueError
+                if "item_id" in query:
+                    item_ids = query["item_id"]
+                    if len(item_ids) != 1 or not re.fullmatch(r"[1-9][0-9]{0,18}", item_ids[0]):
+                        raise ValueError
+                    item_id = int(item_ids[0])
+                result = items_explorer.read(STATE_DIR, sid, profile, item_id)
+            except ValueError:
+                return j(handler, {"error": "Items unavailable"}, 404, extra_headers=headers)
+            return j(handler, result, extra_headers=headers)
         panel = read_panel(STATE_DIR, sid, profile)
         index = topics.read(STATE_DIR, sid, profile)
-        return j(handler, {"panel": panel, "topics": index}, extra_headers=headers)
+        return j(handler, {"panel": panel, "topics": index,
+                           "items_enabled": items_explorer.enabled(STATE_DIR, sid, profile)}, extra_headers=headers)
 
     if parsed.path == "/api/session":
         return _handle_session_get(handler, parsed)
