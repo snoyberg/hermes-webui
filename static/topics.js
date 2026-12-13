@@ -22,16 +22,20 @@ window.createTopicView = function(identity) {
   chat.id = 'topicChat';
   const browse = el('button', 'Topics', () => show('list'));
   browse.id = 'topicBrowse';
-  bar.append(chat, browse);
+  const itemsButton = el('button', 'Items', () => show('items'));
+  itemsButton.hidden = true;
+  bar.append(chat, browse, itemsButton);
   const view = el('section');
   view.id = 'topicView';
   view.setAttribute('aria-label', 'Topics');
   bar.hidden = view.hidden = true;
-  transcript.before(bar, view);
+  const items = window.createItemsView?.(identity, el) ?? {view: el('section')};
+  transcript.before(bar, view, items.view);
 
   let data, owner, selected, revision;
   let mode = 'chat', scope = 'Active', grouping = 'List';
   let generation = 0, filterChanged;
+  let itemsOwner = '';
   const byIndex = new Map();
   const labels = new Map();
   const digests = new WeakMap();
@@ -47,11 +51,14 @@ window.createTopicView = function(identity) {
     }
   }
   function show(next, id) {
-    if (next !== 'chat' && !current()) return;
+    if (next === 'items' && (!itemsOwner || itemsOwner !== identity())) return;
+    if (next !== 'items' && next !== 'chat' && !current()) return;
+    if (mode === 'items' && next !== 'items') items.close();
     mode = next;
     selected = id;
     preserveChat(draw);
     if (mode === 'chat') decorate();
+    if (mode === 'items') items.open();
     view.scrollTop = 0;
   }
   function select(label, values, value, change) {
@@ -146,11 +153,13 @@ window.createTopicView = function(identity) {
   }
   function draw() {
     filterChanged = null;
-    view.hidden = mode === 'chat';
-    transcript.classList.toggle('topicCovered', !view.hidden);
+    view.hidden = mode === 'chat' || mode === 'items';
+    items.view.hidden = mode !== 'items';
+    transcript.classList.toggle('topicCovered', mode !== 'chat');
     chat.textContent = mode === 'filter' ? 'All messages' : 'Chat';
-    chat.setAttribute('aria-pressed', String(view.hidden));
+    chat.setAttribute('aria-pressed', String(mode === 'chat'));
     browse.setAttribute('aria-pressed', String(!view.hidden));
+    itemsButton.setAttribute('aria-pressed', String(mode === 'items'));
     view.replaceChildren();
     if (view.hidden) return;
     if (mode === 'list') return list();
@@ -286,9 +295,17 @@ window.createTopicView = function(identity) {
     if (changes.length) preserveChat(() => changes.forEach(apply => apply()));
   }
   new MutationObserver(decorate).observe(inner, {childList:true});
-  function update(next) {
+  function update(next, itemsEnabled) {
     if ((!next?.topics.length && !next?.projects?.length) || next.session_id !== S.session?.session_id ||
         next.profile !== S.session.profile || next.created_at !== S.session.created_at) next = null;
+    const nextOwner = itemsEnabled && items.open ? identity() : '';
+    if (itemsOwner && nextOwner !== itemsOwner && mode === 'items') show('chat');
+    itemsOwner = nextOwner;
+    bar.hidden = !next && !itemsOwner;
+    browse.hidden = !next;
+    itemsButton.hidden = !itemsOwner;
+    itemsButton.setAttribute('aria-pressed', String(mode === 'items'));
+    chat.setAttribute('aria-pressed', String(mode === 'chat'));
     const key = next && JSON.stringify(next);
     if (!next && !data) return;
     if (key === revision && current()) return decorate();
@@ -302,11 +319,10 @@ window.createTopicView = function(identity) {
     owner = identity();
     revision = key;
     data = next;
-    bar.hidden = !next;
     if (!next) {
       scope = 'Active';
       grouping = 'List';
-      mode = 'chat';
+      if (mode !== 'items') mode = 'chat';
       return draw();
     }
     for (const topic of data.topics) {
