@@ -5,11 +5,13 @@ bytecode cache. Configuration is supplied by the operator, not HTTP requests.
 """
 
 import hashlib
+import json
+import logging
 import os
 import re
 import stat
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import ModuleType
 
@@ -139,6 +141,95 @@ def _bind(sid, profile):
     return load, start
 
 
+# Registration, snapshots and publication share the session persistence lock.
+_watches = {}
+
+
+class _Projection:
+    """Conversation.messages inputs, without hashing text or opening receipts."""
+
+    def __init__(self):
+        self.rows = []
+        self.operational = False
+
+    def observe(self, messages):
+        for index, row in enumerate(messages):
+            yield row
+            try:
+                self._add(index, row)
+            except Exception:
+                self.rows = None
+                logging.getLogger(__name__).warning("Private owner projection failed")
+
+    def _add(self, index, row):
+        if self.rows is None or not isinstance(row, dict):
+            return
+        role, text, ts = row.get("role"), row.get("content"), row.get("timestamp")
+        if row.get("_source") not in (None, "webui", "rockynext") or (
+            isinstance(text, str)
+            and text.startswith(("[IMPORTANT:", "[CONTEXT COMPACTION", "[System", "[BACKGROUND"))
+        ):
+            if role == "user":
+                self.operational = True
+            return
+        if (
+            role not in ("user", "assistant")
+            or not isinstance(text, str)
+            or not text.strip()
+            or (type(ts) is not float and type(ts) is not int)
+            or not 0 < ts < 253402300800
+            or row.get("tool_calls")
+        ):
+            return
+        if role == "user":
+            self.operational = False
+        elif self.operational:
+            return
+        self.rows.append((row.get("message_uid") or index, type(ts), ts, role, text))
+
+
+def watching(sid, profile):
+    if _watches and isinstance(profile, str) and (sid, profile) in _watches:
+        return _Projection()
+    return None
+
+
+def committed(sid, profile, projection):
+    try:
+        changes, previous = _watches[sid, profile]
+        if projection.rows is not None and projection.rows != previous:
+            _watches[sid, profile] = changes, projection.rows
+            changes.changed()
+    except Exception:
+        logging.getLogger(__name__).warning("Private owner notification failed")
+
+
+@contextmanager
+def _watch(module, sid, profile):
+    from api import models
+
+    if not hasattr(module, "Changes"):
+        yield {}
+        return
+    changes = module.Changes()
+    lock = models._session_persist_lock(sid)
+    with lock:
+        if (sid, profile) in _watches:
+            raise RuntimeError
+        # The cached session can already contain an unsaved edit at startup.
+        data = json.loads((models.SESSION_DIR / f"{sid}.json").read_bytes())
+        baseline = _Projection()
+        for index, row in enumerate(data["messages"]):
+            baseline._add(index, row)
+        _watches[sid, profile] = changes, baseline.rows
+        del data, baseline
+    try:
+        yield {"changes": changes}
+    finally:
+        with lock:
+            del _watches[sid, profile]
+
+
 @contextmanager
 def serving():
     settings = {
@@ -147,6 +238,15 @@ def serving():
     if not settings:
         yield None
         return
+    with ExitStack() as stack:
+        server = _start(settings, stack)
+        try:
+            yield server
+        finally:
+            server.close()
+
+
+def _start(settings, stack):
     try:
         if sys.platform != "linux" or not re.fullmatch(
             r"[a-zA-Z0-9_-]{1,64}", settings["NAME"]
@@ -157,12 +257,8 @@ def serving():
         sid, profile = settings["SESSION"], settings["PROFILE"]
         module = _bridge(Path(settings["BRIDGE"]), settings["SHA256"])
         load, start = _bind(sid, profile)
-        server = module.serve(
-            settings["NAME"], module.Conversation(root, sid, profile, load, start)
-        )
+        owner = module.Conversation(root, sid, profile, load, start)
+        options = stack.enter_context(_watch(module, sid, profile))
+        return module.serve(settings["NAME"], owner, **options)
     except Exception:
         raise RuntimeError("Private owner bridge startup refused") from None
-    try:
-        yield server
-    finally:
-        server.close()
