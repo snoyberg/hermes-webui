@@ -22,6 +22,7 @@
   panel.append(title, content);
   chat.prepend(toggle, panel);
 
+  const topics = window.createTopicView?.(identity);
   let ordinary = false;
   let revision = null;
   let owner = '';
@@ -74,13 +75,14 @@
   // Recheck ownership before painting, including late responses during navigation.
   function identity() {
     if (document.hidden || _loadingSessionId || !chat.getClientRects().length) return '';
-    return S.session?.session_id ? JSON.stringify([S.activeProfile, S.session.profile, S.session.session_id]) : '';
+    return S.session?.session_id ? JSON.stringify([S.activeProfile, S.session.profile, S.session.session_id, S.session.created_at]) : '';
   }
   async function sync() {
     const key = identity();
     if (owner !== key) {
       owner = key;
       generation++;
+      topics?.update(null);
       clear();
       next = 0;
     }
@@ -91,9 +93,15 @@
       const result = await api('/api/workbench?session_id=' + encodeURIComponent(S.session.session_id), {
         cache: 'no-store', timeoutMs: 5000, retries: 0, timeoutToast: false, redirect401: false,
       });
-      if (ticket === generation && key === identity()) render(result.panel);
+      if (ticket === generation && key === identity()) {
+        render(result.panel);
+        topics?.update(result.topics);
+      }
     } catch {
-      if (ticket === generation) clear();
+      if (ticket === generation) {
+        clear();
+        topics?.update(null);
+      }
     } finally {
       if (ticket === generation) next = Date.now() + 3000;
     }
