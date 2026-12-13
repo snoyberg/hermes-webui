@@ -82,7 +82,7 @@
     if (owner !== key) {
       owner = key;
       generation++;
-      topics?.update(null);
+      topics?.update(null, false);
       clear();
       next = 0;
     }
@@ -95,12 +95,12 @@
       });
       if (ticket === generation && key === identity()) {
         render(result.panel);
-        topics?.update(result.topics);
+        topics?.update(result.topics, result.items_enabled === true);
       }
     } catch {
       if (ticket === generation) {
         clear();
-        topics?.update(null);
+        topics?.update(null, false);
       }
     } finally {
       if (ticket === generation) next = Date.now() + 3000;
