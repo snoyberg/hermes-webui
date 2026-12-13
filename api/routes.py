@@ -31651,6 +31651,9 @@ def _start_run(
     # Determine external ownership before translating the alias. The adapter
     # gate below keeps its original shape as the seam tests pin it.
     runner_enabled = runtime_adapter_runner_enabled()
+    # Only local admission guarantees the owner callback and pending source.
+    if source == "rockynext" and (gateway_chat_enabled or runner_enabled):
+        return {"error": "Owner turn requires local execution", "_status": 503}
     alias_refusal = _unresolved_model_alias_lane_response(alias_route, model_provider)
     if alias_refusal is not None:
         logger.warning(
