@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory() as home:
                     page.set_viewport_size({"width": 320, "height": 740})
                 page.wait_for_selector("#msgInner .assistant-segment")
                 page.fill("#msg", "Keep this draft")
-                def position():
+                def position(page=page):
                     page.wait_for_timeout(500)  # include queued scroll writers and layout
                     return page.evaluate("""() => {
                         const anchor = _captureMessageViewportAnchor();
@@ -148,7 +148,7 @@ with tempfile.TemporaryDirectory() as home:
                 # A delayed full response must not overwrite a native edit.
                 held = []
                 pattern = "**/api/session?*msg_limit=all"
-                page.route(pattern, lambda route: held.append(route))
+                page.route(pattern, lambda route, request, held=held: held.append(route))
                 with page.expect_request(pattern):
                     view.get_by_text("Load older messages", exact=True).click()
                 response = held[0].fetch()
@@ -179,7 +179,7 @@ with tempfile.TemporaryDirectory() as home:
                 page.click(".topicRow")
                 view.get_by_text("Show messages", exact=True).click()
                 held.clear()
-                page.route(pattern, lambda route: held.append(route))
+                page.route(pattern, lambda route, request, held=held: held.append(route))
                 with page.expect_request(pattern):
                     view.get_by_text("Load older messages", exact=True).click()
                 response = held[0].fetch()
