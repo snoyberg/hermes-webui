@@ -13,6 +13,13 @@ from playwright.sync_api import sync_playwright
 from unittest.mock import Mock
 from urllib.parse import urlencode
 
+items_cli = None
+if "--items" in sys.argv:
+    flag = sys.argv.index("--items")
+    items_cli = Path(sys.argv[flag + 1])
+    if not items_cli.is_absolute():
+        raise ValueError("Use an absolute Items CLI path")
+    del sys.argv[flag:flag + 2]
 long_history = "--history" in sys.argv
 if long_history:
     sys.argv.remove("--history")
@@ -37,17 +44,41 @@ with tempfile.TemporaryDirectory() as home:
         session = Session(session_id=sid, profile="default", title=subject, workspace=home,
                           messages=[{"role": "user", "content": "Can we move the reading group to Thursday?" if sid == a else "Another topic"},
                                     {"role": "assistant", "content": "Thursday works for the library. Should I reserve the room for 7 or 8 pm?" if sid == a else "Ready."}])
-        if long_history and sid == a:
+        if (long_history or items_cli) and sid == a:
             session.messages = [dict(role="assistant" if i % 2 else "user",
                                      content=f"Line {i} example " + "more words " * 12) for i in range(240)]
         session.save()
+
+    if items_cli:
+        store = Path(home) / "items"
+        store.mkdir(mode=0o700)
+        os.environ.update(HERMES_ITEMS_BINARY=str(items_cli), HERMES_ITEMS_STORE=str(store))
+
+        def items(op, binary=items_cli, **args):
+            result = subprocess.run([binary, "items", "--store", store],
+                                    input=json.dumps(dict(op=op, **args)), text=True,
+                                    stdout=subprocess.PIPE, check=True, timeout=5)
+            return json.loads(result.stdout)
+
+        items("init")
+        parent = items("create_item", title="Synthetic program")["id"]
+        child = items("create_item", title="Reading group", parent_id=parent)["id"]
+        leaf = items("create_item", title="Room booking", parent_id=child)["id"]
+        related = items("create_item", title="Library calendar")["id"]
+        evidence = items("add_event", source="fixture:minutes", source_actor="Fixture librarian",
+                         source_timestamp="2020-01-01T12:00:00Z", body="<b>Synthetic evidence</b>",
+                         item_ids=[leaf, related])["id"]
+        for prior, body in enumerate(["Old plan", "Current room plan"]):
+            items("revise_brief", item_id=leaf, prior_revision=prior, actor="Fixture editor",
+                  source_event_id=evidence, body=body)
 
     def update(active):
         data = dict(attention=["Choose a start time: 7 or 8 pm?"], active=[active], held=["Send invitations after the room is booked."])
         subprocess.run([sys.executable, "-m", "api.workbench", "--session", a, "--profile", "default"],
                        input=json.dumps(data), text=True, check=True)
 
-    update("Checking room availability.")
+    if not items_cli:
+        update("Checking room availability.")
     def publish_topics(summary):
         owner = json.loads((root / "sessions" / (a + ".json")).read_bytes())
         topic = dict(id="group", title="Reading group time", state="Active", summary=summary,
@@ -83,10 +114,16 @@ with tempfile.TemporaryDirectory() as home:
             ctx = browser.new_context(viewport={"width":390 if mobile else 1440,"height":844 if mobile else 900},
                                       is_mobile=mobile, has_touch=mobile)
             assert ctx.request.get(endpoint+a, max_redirects=0).status in (401,403,302)
+            item_url = url + "/api/workbench/items?session_id=" + a
+            if items_cli:
+                assert ctx.request.get(item_url, max_redirects=0).status in (401,403,302)
             ctx.add_cookies([dict(url=url, name="hermes_session", value=auth.create_session(auth_type="password"))])
             res = ctx.request.get(endpoint+a)
-            assert res.json()["panel"] and "no-store" in res.headers["cache-control"]
+            assert bool(res.json()["panel"]) == (not items_cli) and "no-store" in res.headers["cache-control"]
             assert not ctx.request.get(endpoint+b).json()["panel"]
+            if items_cli:
+                assert ctx.request.get(item_url.replace(a, b)).status == 404
+                assert ctx.request.post(item_url, data={"op": "tree"}).status in (403, 404, 405)
             page = ctx.new_page()
             page.set_default_timeout(9000)
             errors = []
@@ -96,6 +133,94 @@ with tempfile.TemporaryDirectory() as home:
             if not mobile:
                 page.get_by_text("Skip setup", exact=True).click()
             page.wait_for_timeout(800)
+            if items_cli:
+                if mobile:
+                    page.set_viewport_size({"width": 320, "height": 740})
+                mode = "mobile" if mobile else "desktop"
+                draft = "Keep this unsent draft"
+                page.locator("#msgInner .assistant-segment").first.wait_for()
+                page.fill("#msg", draft)
+                page.hover("#messages")
+                page.mouse.wheel(0, -1200)
+                page.wait_for_function("() => _messageBottomDistance() > 500 && !_scrollPinned")
+
+                def items_anchor(page=page):
+                    return page.evaluate("""() => {
+                        const a = _captureMessageViewportAnchor();
+                        return [a.sessionIdx, a.topOffset];
+                    }""")
+
+                page.wait_for_timeout(300)
+                before = items_anchor()
+                native = "JSON.stringify([S.messages, _oldestIdx, _messagesTruncated])"
+                history = page.evaluate(native)
+                page.screenshot(path=out/f"items-chat-{mode}.png")
+                nav = page.get_by_role("navigation", name="Conversation views")
+                items_button = nav.get_by_role("button", name="Items", exact=True)
+                chat_button = nav.get_by_role("button", name="Chat", exact=True)
+
+                def activate(control, mobile=mobile):
+                    (control.tap if mobile else control.click)()
+
+                activate(items_button)
+                view = page.get_by_role("region", name="Items", exact=True)
+                activate(view.get_by_role("button", name="Synthetic program", exact=True))
+                activate(view.get_by_role("button", name="Reading group", exact=True))
+                activate(view.get_by_role("button", name="Room booking", exact=True))
+                current = view.get_by_role("region", name="Current Brief", exact=True)
+                current.get_by_text("Corrected room plan for desktop" if mobile else "Current room plan",
+                                    exact=True).wait_for()
+                crumbs = view.get_by_role("navigation", name="Item path")
+                assert "Synthetic program" in crumbs.inner_text() and "Reading group" in crumbs.inner_text()
+                activate(crumbs.get_by_role("button", name="Reading group", exact=True))
+                activate(view.get_by_role("button", name="Room booking", exact=True))
+                current.get_by_role("heading", name="Current Brief").wait_for()
+                page.screenshot(path=out/f"items-current-{mode}.png")
+                view.get_by_text("Revision history", exact=True).click()
+                view.locator("details[open]").get_by_text("Old plan", exact=True).wait_for()
+                view.get_by_text("Evidence", exact=True).click()
+                view.get_by_text("<b>Synthetic evidence</b>", exact=True).wait_for()
+                assert not view.locator("b").count()
+                assert "Fixture librarian" in view.inner_text() and "2020-01-01" in view.inner_text()
+                assert view.evaluate("v => v.scrollWidth <= v.clientWidth")
+                page.screenshot(path=out/f"items-brief-{mode}.png")
+                corrected = f"Corrected room plan for {mode}"
+                items("revise_brief", item_id=leaf, prior_revision=2 if not mobile else 3,
+                      actor="Fixture editor", source_event_id=evidence, body=corrected)
+                view.get_by_role("button", name="Refresh", exact=True).click()
+                current.get_by_text(corrected, exact=True).wait_for()
+                view.get_by_text("Evidence", exact=True).click()
+                view.get_by_role("button", name="Library calendar", exact=True).click()
+                view.get_by_role("heading", name="Library calendar", exact=True).wait_for()
+                activate(chat_button)
+                page.wait_for_timeout(500)
+                after = items_anchor()
+                assert after[0] == before[0] and abs(after[1] - before[1]) <= 1, (before, after)
+                assert page.input_value("#msg") == draft and page.evaluate(native) == history
+
+                publish_topics("Topics remain available")
+                page.get_by_role("button", name="Topics", exact=True).click()
+                page.get_by_text("Topics remain available", exact=True).wait_for()
+                chat_button.click()
+                (root / "topics.json").unlink()
+
+                held = []
+                page.route(item_url, lambda route, request, held=held: held.append(route))
+                with page.expect_request(item_url):
+                    items_button.click()
+                stale = held[0].fetch()
+                assert stale.ok and "no-store" in stale.headers["cache-control"]
+                page.evaluate("sid => loadSession(sid)", b)
+                items_button.wait_for(state="hidden")
+                with page.expect_response(item_url):
+                    held[0].fulfill(response=stale)
+                page.locator("#msgInner").get_by_text("Another topic", exact=True).first.wait_for()
+                assert page.locator("#itemView").text_content() == ""
+                assert not view.count() and not errors, errors
+                pushes.assert_not_called()
+                ctx.close()
+                print("PASS Items", mode)
+                continue
             if long_history:
                 if mobile:
                     page.set_viewport_size({"width": 320, "height": 740})
