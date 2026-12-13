@@ -19046,8 +19046,12 @@ def handle_get(handler, parsed) -> bool:
         if not is_auth_enabled() or not existing_session_info(handler):
             return j(handler, {}, 403, extra_headers=headers)
         ids = parse_qs(parsed.query, keep_blank_values=True).get("session_id", [])
-        panel = read_panel(STATE_DIR, ids[0], _get_active_profile_name()) if len(ids) == 1 else None
-        return j(handler, {"panel": panel}, extra_headers=headers)
+        from api import topics
+        profile = _get_active_profile_name()
+        sid = ids[0] if len(ids) == 1 else None
+        panel = read_panel(STATE_DIR, sid, profile)
+        index = topics.read(STATE_DIR, sid, profile)
+        return j(handler, {"panel": panel, "topics": index}, extra_headers=headers)
 
     if parsed.path == "/api/session":
         return _handle_session_get(handler, parsed)
